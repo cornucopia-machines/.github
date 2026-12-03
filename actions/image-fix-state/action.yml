@@ -1,0 +1,89 @@
+name: Image fix state
+description: >
+  Works out, for each finding of a scan of deployed images, where its fix stands: published in a
+  newer third-party image (`fix-published`), on its way in a rebuild of one of our images
+  (`rebuilding`), or not out yet (`upstream-pending`). Used by the scheduled-image-scan workflow,
+  which passes the states on to sync-cve-issues and dispatches the rebuild.
+
+inputs:
+  findings:
+    description: Path to the grype-scan action's findings for `images`.
+    required: true
+  images:
+    description: >
+      The images scanned, one registry reference per line, as given to scheduled-image-scan. A
+      third-party one pinned by digest under a tag (`name:tag@sha256:...`) is compared with the
+      newest image under that tag.
+    required: true
+  own-images:
+    description: >
+      Image name prefixes that mark our own images, one per line, e.g. `ghcr.io/my-org/`. Empty
+      for the repo owner's ghcr.io images (`ghcr.io/<owner>/`).
+    default: ''
+  rebuild-workflow:
+    description: >
+      Workflow that rebuilds our images, if any: their fixable findings are then `rebuilding`, and
+      the `rebuild` output says to dispatch it.
+    default: ''
+  pkg-types:
+    description: As for grype-scan, for the scan of the newest images.
+    default: ''
+  severity:
+    description: As for grype-scan, for the scan of the newest images and the summary.
+    default: HIGH,CRITICAL
+  platform:
+    description: As for grype-scan, for the scan of the newest images.
+    default: ''
+  config:
+    description: As for grype-scan, for the scan of the newest images.
+    default: .grype.yaml
+
+outputs:
+  findings:
+    description: Path to the findings, each with a `state`, in the format sync-cve-issues reads.
+    value: ${{ steps.state.outputs.findings }}
+  rebuild:
+    description: '`true` when a finding is `rebuilding`, so the rebuild workflow is to be dispatched.'
+    value: ${{ steps.state.outputs.rebuild }}
+
+runs:
+  using: composite
+  steps:
+    # $GITHUB_ACTION_PATH, not ${{ github.action_path }}: in a job that runs in a container, the
+    # latter is the runner's path, which doesn't exist inside the container.
+    - name: Plan the comparisons
+      id: plan
+      shell: bash
+      env:
+        IMAGES: ${{ inputs.images }}
+        OWN_IMAGES: ${{ inputs.own-images }}
+        OWNER: ${{ github.repository_owner }}
+      run: '"$GITHUB_ACTION_PATH/plan.sh"'
+
+    # With the same filters as the deployed images, so that only a fix makes a finding go missing.
+    # Not in the job summary: the deployed images' findings are what matters, with their states.
+    - name: Scan the newest images
+      id: newest
+      if: steps.plan.outputs.newest != ''
+      uses: cornucopia-machines/.github/actions/grype-scan@main
+      with:
+        targets: ${{ steps.plan.outputs.newest }}
+        pkg-types: ${{ inputs.pkg-types }}
+        severity: ${{ inputs.severity }}
+        config: ${{ inputs.config }}
+        platform: ${{ inputs.platform }}
+        fail-on: none
+        summary: 'false'
+
+    - name: Work out the states
+      id: state
+      shell: bash
+      env:
+        FINDINGS: ${{ inputs.findings }}
+        PLAN: ${{ steps.plan.outputs.plan }}
+        NEWEST_FINDINGS: ${{ steps.newest.outputs.findings }}
+        REBUILD_WORKFLOW: ${{ inputs.rebuild-workflow }}
+        TARGETS: ${{ inputs.images }}
+        SEVERITY: ${{ inputs.severity }}
+        PKG_TYPES: ${{ inputs.pkg-types }}
+      run: '"$GITHUB_ACTION_PATH/state.sh"'

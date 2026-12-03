@@ -38,12 +38,20 @@ inputs:
       Grype config file, relative to the workspace, used if it exists. Its `ignore` rules skip
       findings that don't apply; give each a comment saying why.
     default: .grype.yaml
+  summary:
+    description: >
+      List the findings in the job summary, and with `fail-on: none` warn about the fixable ones.
+      `false` only writes the `findings` output, for a caller that reports them itself (or doesn't
+      want them reported, like scheduled-image-scan's scan of the newest images to compare with).
+      Failing according to `fail-on` happens either way.
+    default: 'true'
 
 outputs:
   findings:
     description: >
       Path to a JSON array of the findings, one object per vulnerable package and target: id,
-      severity, title, url, target, package, installed, type, fixed (empty when there's no fix).
+      severity, title, url, target, package, installed, type, fixed (empty when there's no fix),
+      and kev (true when the vulnerability is on CISA's Known Exploited Vulnerabilities catalog).
       This is the format the sync-cve-issues action reads.
     value: ${{ steps.scan.outputs.findings }}
 
@@ -75,4 +83,5 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
         CONFIG: ${{ inputs.config }}
         PLATFORM: ${{ inputs.platform }}
+        SUMMARY: ${{ inputs.summary }}
       run: '"$GITHUB_ACTION_PATH/scan.sh"'

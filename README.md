@@ -172,6 +172,7 @@ disclosed while it's deployed:
 - **The [`scheduled-image-scan.yml`](.github/workflows/scheduled-image-scan.yml) workflow**
   rescans published images on a schedule and keeps one issue per fixable vulnerability in sync,
   labelled `security`: it opens them, updates them, and closes them once the vulnerability is gone.
+  It also works out where each fix stands (below).
 
 Limit `pkg-types` to what nothing else covers, so a vulnerability isn't reported twice. Dependabot
 already alerts on npm, pip and the like from the lockfiles, so an image usually needs `deb` (or
@@ -218,8 +219,63 @@ For images you don't build, set `group-by: target`: one issue per image, listing
 vulnerabilities, since the fix is updating or replacing the image rather than anything per
 vulnerability. `issues: false` only lists the findings in the job summary.
 
+### Fix states
+
+The scheduled scan gives each finding a state, shown in the job summary and kept in the issues
+([`image-fix-state`](actions/image-fix-state/action.yml) works it out):
+
+- **`fix-published`**: a third-party image deployed by digest under a tag
+  (`name:tag@sha256:...`) is also compared with the newest image under that tag (`name:tag`), and
+  what that one no longer has is fixed by updating. An image without a tag (`name@sha256:...`), or
+  without a digest (the tag is what runs), has nothing to compare with.
+- **`rebuilding`**: a fixable finding in one of our own images, when `rebuild-workflow` names the
+  workflow that builds them. The scan dispatches it on the default branch, once per run.
+- **`upstream-pending`**: everything else, waiting for a fix to be released.
+
+Our own images are those under the caller's `ghcr.io/<owner>/`, or under the prefixes in
+`own-images`, one per line. To rebuild them, grant `actions: write` too, which the dispatch needs
+(callers without `rebuild-workflow` don't need it):
+
+```yaml
+jobs:
+  scan:
+    permissions:
+      contents: read
+      packages: read
+      issues: write
+      actions: write
+    uses: cornucopia-machines/.github/.github/workflows/scheduled-image-scan.yml@main
+    with:
+      images: |
+        ghcr.io/cornucopia-machines/my-image:latest
+      rebuild-workflow: build.yml
+```
+
+The rebuild workflow needs a `workflow_dispatch` trigger, and must publish under the scanned tag
+when run on the default branch. It should pull its base image and packages fresh, without a build
+cache, or the rebuild gets the same vulnerable packages again.
+
+### Issue data
+
 The issue sync is a separate action, [`sync-cve-issues`](actions/sync-cve-issues/action.yml), so
-other scanners can reuse it by writing their findings in the same JSON format.
+other scanners can reuse it by writing their findings in the same JSON format. Findings may carry
+`kev` (on CISA's [Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+catalog, which `grype-scan` takes from Grype's database) and `state`; without them, a finding is
+not known-exploited and `upstream-pending`.
+
+Below its marker line, each issue's body has a data block for automation, such as the project
+boards' Worker, which decides from it when an issue needs attention:
+
+```html
+<!-- cve-data {"findings":{"CVE-2026-1234":{"firstSeen":"2026-11-02","kev":false,"severity":"CRITICAL","since":"2026-11-30","state":"fix-published"}},"v":1} -->
+```
+
+One entry per vulnerability the issue lists (with `group-by: target`, combined over its packages:
+the highest severity, KEV if any is, and the state that most needs someone to act, `fix-published`
+before `rebuilding` before `upstream-pending`). `firstSeen` is the day this scan first found it,
+carried forward from run to run, and kept by a closed issue that reopens; an issue opened before
+data blocks existed gets the day it was opened. `since` is the day it entered its current state. The
+block holds no scan date, so an issue is only edited when a finding changes.
 
 ## Misconfiguration checks (Trivy)
 

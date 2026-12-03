@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Scans each target in $TARGETS, writes the combined findings to a JSON file (the `findings`
-# output), a table of them to the job summary, and fails according to $FAIL_ON.
+# output), a table of them to the job summary (unless $SUMMARY is false), and fails according to
+# $FAIL_ON.
 set -euo pipefail
 
-out="${RUNNER_TEMP:-/tmp}/grype-scan"
-mkdir -p "$out"
+# A directory of its own for each run, so a second scan in the same job (e.g. scheduled-image-scan's
+# scan of the newest images) doesn't overwrite the first one's findings.
+mkdir -p "${RUNNER_TEMP:-/tmp}"
+out=$(mktemp -d "${RUNNER_TEMP:-/tmp}/grype-scan.XXXXXX")
 findings="$out/findings.json"
 echo '[]' > "$findings"
 
@@ -38,7 +41,10 @@ while IFS= read -r target; do
             package: .artifact.name,
             installed: .artifact.version,
             type: .artifact.type,
-            fixed: (if .vulnerability.fix.state == "fixed" then (.vulnerability.fix.versions | join(", ")) else "" end)
+            fixed: (if .vulnerability.fix.state == "fixed" then (.vulnerability.fix.versions | join(", ")) else "" end),
+            # Whether it is on the CISA Known Exploited Vulnerabilities catalog, which the Grype database
+            # includes. The related records count too, in case the entry is on an alias of the reported ID.
+            kev: ([.vulnerability.knownExploited[]?, .relatedVulnerabilities[]?.knownExploited[]?] | length > 0)
           }]
     | unique' "$report" > "$out/target.json"
   jq -s 'add' "$findings" "$out/target.json" > "$out/combined.json"
@@ -52,42 +58,15 @@ echo "findings=$findings" >> "$GITHUB_OUTPUT"
 
 total=$(jq length "$findings")
 fixable=$(jq '[.[] | select(.fixed != "")] | length' "$findings")
-types=${PKG_TYPES:-all}
-{
-  echo "### Grype: $SEVERITY vulnerabilities ($types packages)"
-  echo
-  if [ "$total" -eq 0 ]; then
-    echo "None found in:"
-    echo
-    # shellcheck disable=SC2016 # the backticks are literal Markdown, not command substitution
-    grep -v '^[[:space:]]*$' <<< "$TARGETS" | sed 's/^[[:space:]]*/- `/; s/[[:space:]]*$/`/'
-  else
-    echo "$total found, $fixable with a fix."
-    # shellcheck disable=SC2016 # a jq string; the backticks are literal Markdown
-    row='"| `\(.target)` | [\(.id)](\(.url)) | \(.severity) | \(.type) | \(.package) | \(.installed) | \(if .fixed == "" then "no fix yet" else .fixed end) |"'
-    header=$'| Found in | Vulnerability | Severity | Type | Package | Installed | Fixed in |\n| --- | --- | --- | --- | --- | --- | --- |'
-    if [ "$fixable" -gt 0 ]; then
-      echo
-      echo "$header"
-      jq -r ".[] | select(.fixed != \"\") | $row" "$findings"
-    fi
-    # Unfixable ones are mostly the distro's won't-fix entries; listed, but out of the way.
-    if [ "$fixable" -lt "$total" ]; then
-      echo
-      echo "<details><summary>$((total - fixable)) without a fix</summary>"
-      echo
-      echo "$header"
-      jq -r ".[] | select(.fixed == \"\") | $row" "$findings"
-      echo
-      echo "</details>"
-    fi
-  fi
-} >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+if [ "${SUMMARY:-true}" = true ]; then
+  FINDINGS="$findings" "$(dirname "$0")/summary.sh"
+fi
 
 case "$FAIL_ON" in
   none)
-    # An annotation, so it shows on the run's (and a PR's) checks rather than only in the log.
-    if [ "$fixable" -gt 0 ]; then
+    # An annotation, so it shows on the run's (and a PR's) checks rather than only in the log. Not
+    # without the summary it points to: a caller that reports the findings itself warns itself.
+    if [ "$fixable" -gt 0 ] && [ "${SUMMARY:-true}" = true ]; then
       echo "::warning::$fixable $SEVERITY vulnerabilities have a fix available; see the job summary."
     fi
     ;;

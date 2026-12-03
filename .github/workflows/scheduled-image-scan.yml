@@ -1,5 +1,7 @@
 # Reusable scheduled image scan: Grype over already-published images, with one issue per fixable
-# vulnerability, kept in sync with each run.
+# vulnerability, kept in sync with each run. Each finding gets a fix state (see the image-fix-state
+# action): a third-party image pinned by digest is compared with the newest image under its tag, and
+# fixable findings in our own images can dispatch a rebuild.
 #
 # Run it on a schedule from each repo that publishes or deploys images (see README.md). It
 # complements the grype-scan action in the build, which only sees an image as it was built: this
@@ -40,11 +42,27 @@ on:
         description: Grype config file in the caller's repo, for ignore rules; see the grype-scan action.
         type: string
         default: .grype.yaml
+      own-images:
+        description: >
+          Image name prefixes that mark the images we build, one per line (e.g.
+          `ghcr.io/my-org/`); empty for the caller's ghcr.io namespace (`ghcr.io/<repo owner>/`).
+          Every other image is third-party.
+        type: string
+        default: ''
+      rebuild-workflow:
+        description: >
+          A workflow in the caller's repo (its file name, e.g. `build.yml`) that rebuilds our images.
+          When one of them has a fixable finding, it's dispatched on the default branch, once per run,
+          and the finding is marked `rebuilding`. The caller must then grant `actions: write`.
+        type: string
+        default: ''
 
 jobs:
   scan:
     name: Grype
     runs-on: ubuntu-latest
+    outputs:
+      rebuild: ${{ steps.state.outputs.rebuild }}
     permissions:
       # The caller's checkout, for its Grype config.
       contents: read
@@ -84,11 +102,44 @@ jobs:
           platform: ${{ inputs.platform }}
           # Findings become issues instead of failing the run.
           fail-on: none
+          # The next step lists them, with their fix states.
+          summary: 'false'
+
+      - name: Work out the fix states
+        id: state
+        uses: cornucopia-machines/.github/actions/image-fix-state@main
+        with:
+          findings: ${{ steps.scan.outputs.findings }}
+          images: ${{ inputs.images }}
+          own-images: ${{ inputs.own-images }}
+          rebuild-workflow: ${{ inputs.rebuild-workflow }}
+          pkg-types: ${{ inputs.pkg-types }}
+          severity: ${{ inputs.severity }}
+          config: ${{ inputs.config }}
+          platform: ${{ inputs.platform }}
 
       - name: Sync issues
         if: inputs.issues
         uses: cornucopia-machines/.github/actions/sync-cve-issues@main
         with:
-          findings: ${{ steps.scan.outputs.findings }}
+          findings: ${{ steps.state.outputs.findings }}
           source: image-scan
           group-by: ${{ inputs.group-by }}
+
+  # A job of its own, and without a permissions block, so it inherits the caller's: a called workflow's
+  # job that asks for more than its caller grants fails the whole run before it starts, so asking for
+  # `actions: write` here would break every caller that doesn't rebuild and doesn't grant it.
+  rebuild:
+    name: Dispatch the rebuild
+    needs: scan
+    if: needs.scan.outputs.rebuild == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      # Without --ref, on the default branch. A workflow_dispatch is one of the events that the job's
+      # token can trigger a run with.
+      - name: Dispatch ${{ inputs.rebuild-workflow }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          WORKFLOW: ${{ inputs.rebuild-workflow }}
+        run: gh workflow run "$WORKFLOW" --repo "$REPOSITORY"
