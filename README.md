@@ -105,8 +105,10 @@ jobs:
 ## Version (`actions/version`)
 
 Works out a commit's version, in the one format every product uses, so it's defined here once rather
-than in each workflow: the tag for a release (`1.2.3`), and for anything else the last tag, the
-commits since and the commit (`1.2.3-4-ga728583`, which is `git describe --tags --always --dirty`).
+than in each workflow: the tag for a release (`1.2.3`), and for anything else the last release tag,
+the commits since and the commit (`1.2.3-4-ga728583`, which is
+`git describe --tags --match '[0-9]*' --always --dirty`). Only tags that start with a digit count as
+releases, so other tags, like cornucopia-app's `staging` and `production`, don't become versions.
 It needs the full history, and fails on a shallow clone instead of quietly falling back to a bare
 hash. It also fails if tracked files have changed since the checkout, so a build of modified sources
 can't pass for the commit's; set `fail-on-dirty: false` to get a version ending in `-dirty` instead:
