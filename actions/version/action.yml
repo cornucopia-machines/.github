@@ -1,9 +1,10 @@
 name: Version
 description: >
   Works out the version of the checked-out commit, in the one format every product uses: the tag
-  for a release (`1.2.3`), or the last tag, the commits since and the commit for anything else
-  (`1.2.3-4-ga728583`, from `git describe --tags --always --dirty`). A repo with no tags gets the
-  commit's short hash. Needs the full history: check out with `fetch-depth: 0`.
+  for a release (`1.2.3`), or the last release tag, the commits since and the commit for anything
+  else (`1.2.3-4-ga728583`, from `git describe --tags --match '[0-9]*' --always --dirty`). Only tags
+  that start with a digit count as releases. A repo with no release tags gets the commit's short
+  hash. Needs the full history: check out with `fetch-depth: 0`.
 
 inputs:
   fail-on-dirty:
