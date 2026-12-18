@@ -15,6 +15,15 @@ config_args=()
 [ -f "$CONFIG" ] && config_args=(--config "$CONFIG")
 [ -n "${PLATFORM:-}" ] && config_args+=(--platform "$PLATFORM")
 
+# $CACHE_DIR holds the findings of an earlier scan with the same key (see key.sh), if it was
+# restored, and is where this scan's findings go to be cached.
+cached="${CACHE_DIR:+$CACHE_DIR/findings.json}"
+if [ -n "$cached" ] && [ -f "$cached" ]; then
+  echo "Reusing the findings of an earlier scan of the same packages with the same database"
+  cp "$cached" "$findings"
+  TARGETS=""
+fi
+
 while IFS= read -r target; do
   target=$(echo "$target" | xargs)  # trims surrounding whitespace
   [ -z "$target" ] && continue
@@ -55,6 +64,12 @@ while IFS= read -r target; do
 done <<< "$TARGETS"
 
 echo "findings=$findings" >> "$GITHUB_OUTPUT"
+# Before failing on the findings below, so failing scans get cached too.
+if [ -n "$cached" ] && [ ! -f "$cached" ]; then
+  mkdir -p "$CACHE_DIR"
+  cp "$findings" "$cached"
+  echo "cache=save" >> "$GITHUB_OUTPUT"
+fi
 
 total=$(jq length "$findings")
 fixable=$(jq '[.[] | select(.fixed != "")] | length' "$findings")

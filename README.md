@@ -176,6 +176,12 @@ disclosed while it's deployed:
   labelled `security`: it opens them, updates them, and closes them once the vulnerability is gone.
   It also works out where each fix stands (below).
 
+An SBOM scan reuses the findings of an earlier one when nothing that matters changed: the same
+packages (leaving out the repository's own, whose versions name the commit), Grype version,
+database, config and inputs. That skips unpacking the database, most of a scan's time. The database
+changes about daily, so a cached result is at most a day old. Image targets are always scanned, as
+a tag can point at a new image.
+
 Limit `pkg-types` to what nothing else covers, so a vulnerability isn't reported twice. Dependabot
 already alerts on npm, pip and the like from the lockfiles, so an image usually needs `deb` (or
 `apk`) for the distro's packages, and `binary` for runtimes found by their executables, such as the
