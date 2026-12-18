@@ -65,9 +65,34 @@ runs:
       shell: bash
       run: '"$GITHUB_ACTION_PATH/install.sh"'
 
+    - name: Key the findings
+      id: key
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+        PKG_TYPES: ${{ inputs.pkg-types }}
+        SEVERITY: ${{ inputs.severity }}
+        CONFIG: ${{ inputs.config }}
+        PLATFORM: ${{ inputs.platform }}
+        DB: ${{ steps.install.outputs.db }}
+        REPOSITORY: ${{ github.repository }}
+      run: '"$GITHUB_ACTION_PATH/key.sh"'
+
+    # Most builds scan the same dependencies as the last one; a hit skips the database below, whose
+    # unpacking is most of a scan's minute. A directory per key, so a second scan in the same job
+    # doesn't take the first one's findings for its own.
+    - name: Restore earlier findings
+      id: findings
+      if: steps.key.outputs.key != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/grype-findings/${{ steps.key.outputs.key }}
+        key: ${{ steps.key.outputs.key }}
+
     # Keyed by the database Grype would download now (see install.sh), so a hit is current and Grype downloads
     # nothing. No fallback to an older one: restoring it takes about 20 seconds, and Grype would replace it anyway.
     - name: Restore the Grype database
+      if: steps.findings.outputs.cache-hit != 'true'
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/grype-db
@@ -84,4 +109,12 @@ runs:
         CONFIG: ${{ inputs.config }}
         PLATFORM: ${{ inputs.platform }}
         SUMMARY: ${{ inputs.summary }}
+        CACHE_DIR: ${{ steps.key.outputs.key != '' && format('{0}/grype-findings/{1}', runner.temp, steps.key.outputs.key) || '' }}
       run: '"$GITHUB_ACTION_PATH/scan.sh"'
+
+    - name: Cache the findings
+      if: always() && steps.scan.outputs.cache == 'save'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/grype-findings/${{ steps.key.outputs.key }}
+        key: ${{ steps.key.outputs.key }}
