@@ -131,6 +131,40 @@ can't pass for the commit's; set `fail-on-dirty: false` to get a version ending 
 The firmware doesn't use it: ESP-IDF works out the same `git describe --dirty` version itself,
 inside the build.
 
+## Find a build (`actions/find-build`)
+
+Finds the run of a build workflow that made what a later workflow tests or deploys, so that it uses
+that run's artifacts instead of building again: the build of a given commit (by default a pull
+request's head, or else the commit the workflow runs on), or the latest run on a branch, optionally
+only those started by an `event` or with a `status` such as `success`. It fails if there's no such
+run. With `artifact`, it also says whether the run has that artifact, and with `wait: true` it waits
+for a build that is still running until it uploads it, and fails if the build finishes without it.
+Given a `run-id`, such as a `workflow_run` event's, it only checks for the artifact.
+
+A pull request's tests, on the image its push's build made:
+
+```yaml
+      - name: Find the commit's build
+        id: build
+        timeout-minutes: 30
+        uses: cornucopia-machines/.github/actions/find-build@main
+        with:
+          event: push
+          artifact: e2e-tests-image
+          wait: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-tests-image
+          run-id: ${{ steps.build.outputs.run-id }}
+          github-token: ${{ github.token }}
+```
+
+Its outputs are `run-id`, and with `artifact`, `artifact-exists` (`true` or `false`). The job needs
+`actions: read`. No public action does the waiting: `dawidd6/action-download-artifact` finds a run
+but doesn't wait for one still running, and the actions that wait for a check don't know the run or
+its artifacts.
+
 ## Release assets (`actions/upload-release-assets`)
 
 Uploads build outputs to the GitHub release of a tag, with the runner's `gh` rather than a

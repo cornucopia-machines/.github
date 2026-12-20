@@ -1,0 +1,78 @@
+name: Find build
+description: >
+  Finds the run of a build workflow that made what a later workflow tests or deploys, such as the
+  CI build of the commit under test, or main's latest successful build, so that it uses that run's
+  artifacts instead of building again. Can check for an artifact, or wait until the build uploads
+  it. Fails if there's no such run.
+
+inputs:
+  workflow:
+    description: The build workflow's file name.
+    default: build.yml
+  commit:
+    description: >
+      The commit whose build to find. By default a pull request's head (not the merge commit GitHub
+      makes for it, which nothing builds), or else the commit the workflow runs on. Ignored with
+      `branch`.
+    default: ${{ github.event.pull_request.head.sha || github.sha }}
+  branch:
+    description: Instead of a commit, find the latest run on this branch.
+    default: ''
+  event:
+    description: Only runs started by this event, such as `push`; any by default.
+    default: ''
+  status:
+    description: Only runs with this status or conclusion, such as `success`; any by default.
+    default: ''
+  run-id:
+    description: >
+      A run already known, such as `github.event.workflow_run.id`: skips the search, and only checks
+      for or waits for `artifact`.
+    default: ''
+  artifact:
+    description: >
+      The name of an artifact the run must have. Without `wait`, `artifact-exists` says whether it
+      has it.
+    default: ''
+  wait:
+    description: >
+      Wait for a build that is still running: for its run to be listed (up to 2 minutes, as a push
+      starts the build and a pull request's workflows together), and until it has uploaded
+      `artifact`. Fails if the run finishes without it. Bound the wait with the step's
+      `timeout-minutes`.
+    default: 'false'
+  repository:
+    description: The repository the build ran in.
+    default: ${{ github.repository }}
+  token:
+    description: A token that can read the repository's Actions runs and artifacts.
+    default: ${{ github.token }}
+
+outputs:
+  run-id:
+    description: The run's id, for example for `actions/download-artifact`'s `run-id`.
+    value: ${{ steps.find.outputs.run-id }}
+  artifact-exists:
+    description: Whether the run has `artifact` (`true` or `false`); empty without `artifact`.
+    value: ${{ steps.find.outputs.artifact-exists }}
+
+runs:
+  using: composite
+  steps:
+    # $GITHUB_ACTION_PATH, not ${{ github.action_path }}: in a job that runs in a container, the
+    # latter is the runner's path, which doesn't exist inside the container.
+    - name: Find the build
+      id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPOSITORY: ${{ inputs.repository }}
+        WORKFLOW: ${{ inputs.workflow }}
+        COMMIT: ${{ inputs.commit }}
+        BRANCH: ${{ inputs.branch }}
+        EVENT: ${{ inputs.event }}
+        STATUS: ${{ inputs.status }}
+        RUN_ID: ${{ inputs.run-id }}
+        ARTIFACT: ${{ inputs.artifact }}
+        WAIT: ${{ inputs.wait }}
+      run: '"$GITHUB_ACTION_PATH/find.sh"'
